@@ -1,0 +1,354 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidOptionalDateKey(val) {
+      return val is string && val.size() <= 10 && val.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$');
+    }
+
+    function isLevel(val) {
+      return val in ['basic', 'intermediate', 'advanced'];
+    }
+
+    function isSkill(val) {
+      return val in ['grammar', 'vocabulary', 'conversation'];
+    }
+
+    function isContext(val) {
+      return val in ['professional', 'social'];
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'email',
+        'preferredTrack',
+        'currentLevel',
+        'dailyGoalMinutes',
+        'theme',
+        'streakDays',
+        'longestStreak',
+        'lastPracticeDate',
+        'totalMinutes',
+        'totalQuizzes',
+        'correctAnswers',
+        'totalQuestions',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'email',
+        'preferredTrack',
+        'currentLevel',
+        'dailyGoalMinutes',
+        'theme',
+        'streakDays',
+        'longestStreak',
+        'lastPracticeDate',
+        'totalMinutes',
+        'totalQuizzes',
+        'correctAnswers',
+        'totalQuestions',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == userId &&
+      data.uid == request.auth.uid &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+      data.preferredTrack in ['all', 'professional', 'social'] &&
+      isLevel(data.currentLevel) &&
+      data.dailyGoalMinutes is int && data.dailyGoalMinutes >= 10 && data.dailyGoalMinutes <= 30 &&
+      data.theme in ['light', 'dark'] &&
+      data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 36500 &&
+      data.longestStreak is int && data.longestStreak >= 0 && data.longestStreak <= 36500 &&
+      isValidOptionalDateKey(data.lastPracticeDate) &&
+      data.totalMinutes is int && data.totalMinutes >= 0 && data.totalMinutes <= 1000000 &&
+      data.totalQuizzes is int && data.totalQuizzes >= 0 && data.totalQuizzes <= 100000 &&
+      data.correctAnswers is int && data.correctAnswers >= 0 && data.correctAnswers <= 5000000 &&
+      data.totalQuestions is int && data.totalQuestions >= 0 && data.totalQuestions <= 5000000 &&
+      data.correctAnswers <= data.totalQuestions &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPracticeSession(data, userId, sessionId) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'dateKey',
+        'sessionType',
+        'level',
+        'context',
+        'durationMinutes',
+        'score',
+        'totalQuestions',
+        'grammarAccuracy',
+        'vocabAccuracy',
+        'conversationAccuracy',
+        'status',
+        'createdAt'
+      ]) && data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'dateKey',
+        'sessionType',
+        'level',
+        'context',
+        'durationMinutes',
+        'score',
+        'totalQuestions',
+        'grammarAccuracy',
+        'vocabAccuracy',
+        'conversationAccuracy',
+        'status',
+        'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == sessionId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      isValidDateKey(data.dateKey) &&
+      data.sessionType in ['daily_session', 'daily_quiz', 'grammar_drill', 'vocab_review', 'conversation'] &&
+      isLevel(data.level) &&
+      data.context in ['professional', 'social', 'mixed'] &&
+      data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 120 &&
+      data.score is int && data.score >= 0 && data.score <= 50 &&
+      data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 50 &&
+      data.score <= data.totalQuestions &&
+      data.grammarAccuracy is int && data.grammarAccuracy >= 0 && data.grammarAccuracy <= 100 &&
+      data.vocabAccuracy is int && data.vocabAccuracy >= 0 && data.vocabAccuracy <= 100 &&
+      data.conversationAccuracy is int && data.conversationAccuracy >= 0 && data.conversationAccuracy <= 100 &&
+      data.status == 'completed' &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidLessonProgress(data, userId, lessonId) {
+      return data.keys().hasAll([
+        'lessonId',
+        'ownerId',
+        'skill',
+        'level',
+        'context',
+        'status',
+        'bestScore',
+        'attempts',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'lessonId',
+        'ownerId',
+        'skill',
+        'level',
+        'context',
+        'status',
+        'bestScore',
+        'attempts',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.lessonId) &&
+      data.lessonId == lessonId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      isSkill(data.skill) &&
+      isLevel(data.level) &&
+      data.context in ['professional', 'social', 'both'] &&
+      data.status in ['in_progress', 'completed'] &&
+      data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 100 &&
+      data.attempts is int && data.attempts >= 1 && data.attempts <= 1000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSavedVocab(data, userId, vocabId) {
+      return data.keys().hasAll([
+        'vocabId',
+        'ownerId',
+        'word',
+        'level',
+        'context',
+        'mastery',
+        'reviewCount',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'vocabId',
+        'ownerId',
+        'word',
+        'level',
+        'context',
+        'mastery',
+        'reviewCount',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.vocabId) &&
+      data.vocabId == vocabId &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      data.word is string && data.word.size() >= 1 && data.word.size() <= 80 &&
+      isLevel(data.level) &&
+      isContext(data.context) &&
+      data.mastery in ['learning', 'reviewing', 'mastered'] &&
+      data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 1000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Update Preferences
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'preferredTrack',
+            'currentLevel',
+            'dailyGoalMinutes',
+            'theme',
+            'displayName',
+            'updatedAt'
+          ]) ||
+          // Action: Record Completed Practice Stats
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'streakDays',
+            'longestStreak',
+            'lastPracticeDate',
+            'totalMinutes',
+            'totalQuizzes',
+            'correctAnswers',
+            'totalQuestions',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Subcollection: Practice Sessions (Immutable History)
+      match /sessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) &&
+          isValidId(sessionId) &&
+          isOwner(userId) &&
+          isValidPracticeSession(incoming(), userId, sessionId) &&
+          incoming().createdAt == request.time &&
+          parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(sessionId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Subcollection: Lesson Progress
+      match /lessonProgress/{lessonId} {
+        allow get: if isValidId(userId) && isValidId(lessonId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) &&
+          isValidId(lessonId) &&
+          isOwner(userId) &&
+          isValidLessonProgress(incoming(), userId, lessonId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+        allow update: if isValidId(userId) &&
+          isValidId(lessonId) &&
+          isOwner(userId) &&
+          isValidLessonProgress(incoming(), userId, lessonId) &&
+          incoming().lessonId == existing().lessonId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'bestScore',
+            'attempts',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(lessonId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Subcollection: Saved Vocabulary
+      match /savedVocab/{vocabId} {
+        allow get: if isValidId(userId) && isValidId(vocabId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) &&
+          isValidId(vocabId) &&
+          isOwner(userId) &&
+          isValidSavedVocab(incoming(), userId, vocabId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+        allow update: if isValidId(userId) &&
+          isValidId(vocabId) &&
+          isOwner(userId) &&
+          isValidSavedVocab(incoming(), userId, vocabId) &&
+          incoming().vocabId == existing().vocabId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().word == existing().word &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'mastery',
+            'reviewCount',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(vocabId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

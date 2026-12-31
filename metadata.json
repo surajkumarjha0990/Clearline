@@ -1,0 +1,6 @@
+{
+  "name": "Clearline English",
+  "description": "Structured basic-to-advanced English practice in grammar, vocabulary, and professional and social conversation with daily 15-minute quizzes and progress tracking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
